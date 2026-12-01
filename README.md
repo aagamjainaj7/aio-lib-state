@@ -24,22 +24,30 @@ Please read the [App Builder State documentation](https://developer.adobe.com/ap
 
 ## Upgrading from v3 (migrating data from the legacy State store)
 
-Versions 3 and below stored data in a different (legacy) store, which is not visible to newer versions. To move that
-data, initialize with `migrateFromV3: true` (or set the `AIO_STATE_MIGRATE_FROM_V3=true` environment variable). `get`
-then moves keys that are only found in the legacy store, and `delete` also deletes legacy keys.
+Versions 3 and below stored data in a different (legacy) store, which is not visible to newer versions. There are two
+ways to move that data, which can be combined:
 
-```js
-const state = await stateLib.init({ migrateFromV3: true })
-```
+- **Migrate on read:** initialize with `migrateFromV3: true` (or set the `AIO_STATE_MIGRATE_FROM_V3=true` environment
+  variable). `get` then moves keys that are only found in the legacy store, and `delete` also deletes legacy keys.
 
-Migrating needs two additional packages, which are not installed by default. Install them in the project of the
-actions that migrate (on Node.js 20, use `@azure/cosmos@~4.9.2`: later versions require Node.js 22):
+  ```js
+  const state = await stateLib.init({ migrateFromV3: true })
+  ```
+
+- **Migrate everything at once:** `await state.migrateFromV3()` moves all legacy keys of the namespace and returns a
+  report. Use `{ dryRun: true }` to preview. Running it again is safe. For large namespaces, pass `maxDurationMs` to
+  stay within the action time limit, then call it again with `report.continuationToken` until `report.done` is true.
+  From a terminal, `aio app state migrate` (`@adobe/aio-cli-plugin-app-storage`) does this for you.
+
+Both options need two additional packages, which are not installed by default (`aio app state migrate` already includes
+them). Install them in the project of the actions that migrate (on Node.js 20, use `@azure/cosmos@~4.9.2`: later
+versions require Node.js 22):
 
 ```bash
 npm install @azure/cosmos@^4.9.2 @adobe/aio-lib-core-tvm@^4
 ```
 
-The legacy store only accepts connections from I/O Runtime: this must run inside an action.
+The legacy store only accepts connections from I/O Runtime: both options must run inside an action.
 
 Things to know:
 
@@ -47,7 +55,8 @@ Things to know:
 - Values are strings in this version: other values are JSON serialized (`JSON.parse` them after `get`).
 - Keys keep their remaining time-to-live. Keys that never expired now expire after one year (`MAX_TTL`).
 - Keys that are not valid in this version (allowed characters: `a-zA-Z0-9-_.`), empty values and values larger than
-  1MB are not migrated and stay in the legacy store; `get` logs a warning for them.
+  1MB are not migrated and stay in the legacy store. `get` logs a warning for them, and they are listed in the
+  `migrateFromV3()` report.
 - Keys that already exist in this version are never overwritten by legacy values.
 
 ## Contributing
