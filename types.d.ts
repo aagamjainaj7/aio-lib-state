@@ -114,6 +114,42 @@ export class AdobeState {
     list(options: {
         match: string;
     }): AsyncGenerator<{ keys: string[]; }>;
+    /**
+     * Moves all keys of this namespace from the legacy v3 store (Cosmos DB, aio-lib-state v3 and below) to this store.
+     *
+     * - Values that are not strings are JSON serialized, as this store only supports string values.
+     * - The remaining time-to-live is kept. Keys that never expired in v3 now expire after the max TTL (365 days).
+     * - Keys that are not valid in this store, empty values and values larger than 1MB are reported and left in v3.
+     * - Existing keys in this store are never overwritten: they are newer than their v3 copy, which gets deleted.
+     *
+     * Running it again is safe and continues where a previous run stopped. For namespaces too large for one action run,
+     * set `maxDurationMs`: the run stops in time with `report.done === false`, then call it again with
+     * `report.continuationToken` until `done` is true.
+     * Does not require `migrateFromV3: true` in `init`. Must run in an I/O Runtime action: the legacy store only accepts
+     * connections from I/O Runtime.
+     * @example
+     * const report = await state.migrateFromV3({ onProgress: r => console.log(r.scanned) })
+     * @param [options] - options
+     * @param [options.dryRun] - defaults to false. If true, only reports what would be migrated, nothing is
+     *   written or deleted.
+     * @param [options.concurrency] - defaults to 10. Max number of keys migrated in parallel, 1 to 50.
+     * @param [options.pageSize] - defaults to 100. Number of v3 keys read at once, 1 to 1000.
+     * @param [options.onProgress] - called with the report after each page of v3 keys
+     * @param [options.maxDurationMs] - stop after the page of v3 keys during which this time (in ms) is reached.
+     *   Without it, the run continues until all keys are processed.
+     * @param [options.continuationToken] - the `continuationToken` of a previous report, to continue that run
+     * @returns the migration report. If the migration stops on an error (e.g.
+     *   invalid credentials or storage limit reached), the error is thrown with the report so far in
+     *   `e.migrationReport`.
+     */
+    migrateFromV3(options?: {
+        dryRun?: boolean;
+        concurrency?: number;
+        pageSize?: number;
+        onProgress?: (...params: any[]) => any;
+        maxDurationMs?: number;
+        continuationToken?: string;
+    }): Promise<AdobeStateMigrationReport>;
 }
 
 /**
@@ -193,4 +229,34 @@ export function init(config?: {
     logRetryAfterSeconds?: number;
     migrateFromV3?: boolean;
 }): Promise<AdobeState>;
+
+/**
+ * Report of a bulk v3 to v5 migration.
+ * @property dryRun - true if nothing was written or deleted
+ * @property scanned - number of v3 keys processed
+ * @property migrated - keys moved to v5 (in a dry run: keys that would be moved)
+ * @property skippedNewerInV5 - keys that already existed in v5, the v3 copy was deleted
+ * @property expired - expired v3 keys, deleted
+ * @property infiniteTtlCapped - migrated keys that never expired in v3 and now expire after the max ttl
+ * @property invalidKeys - keys not valid in v5, left in v3
+ * @property invalidValues - empty values, left in v3
+ * @property tooLarge - values larger than 1MB, left in v3
+ * @property failed - keys that failed, left in v3, safe to retry
+ * @property done - true if all v3 keys were processed, false if the run stopped because of `maxDurationMs`
+ * @property [continuationToken] - set when `done` is false: pass it to the next run to continue from there
+ */
+export type AdobeStateMigrationReport = {
+    dryRun: boolean;
+    scanned: number;
+    migrated: number;
+    skippedNewerInV5: number;
+    expired: number;
+    infiniteTtlCapped: number;
+    invalidKeys: { key: string; reason: string; }[];
+    invalidValues: { key: string; reason: string; }[];
+    tooLarge: { key: string; bytes: number; }[];
+    failed: { key: string; code: string; message: string; }[];
+    done: boolean;
+    continuationToken?: string;
+};
 

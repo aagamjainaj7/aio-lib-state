@@ -1054,4 +1054,59 @@ describe('migrateFromV3 (legacy v3 store fallback)', () => {
       await expect(store.delete('valid-key')).rejects.toThrow('cosmos down')
     })
   })
+
+  describe('migrateFromV3()', () => {
+    beforeEach(() => {
+      legacy.queryPage = jest.fn().mockResolvedValue({
+        items: [legacyItem, { ...legacyItem, id: 'bad:key' }],
+        continuationToken: undefined
+      })
+      legacy.delete.mockResolvedValue(true)
+    })
+
+    test('works without migrateFromV3 in init and moves all keys', async () => {
+      const plain = await AdobeState.init(fakeCredentials)
+      mockExponentialBackoff.mockResolvedValue(wrapInFetchResponse('')) // PUT
+      const onProgress = jest.fn()
+
+      const report = await plain.migrateFromV3({ onProgress })
+
+      expect(report).toEqual(expect.objectContaining({ scanned: 2, migrated: 1, infiniteTtlCapped: 1 }))
+      expect(report.invalidKeys).toEqual([{ key: 'bad:key', reason: expect.any(String) }])
+      expect(methodsCalled()).toEqual(['PUT'])
+      expect(legacy.delete).toHaveBeenCalledWith('valid-key', { etag: '"e1"' })
+      expect(onProgress).toHaveBeenCalledWith(report)
+    })
+
+    test('passes options through', async () => {
+      const report = await store.migrateFromV3({ dryRun: true, concurrency: 2, pageSize: 50, maxDurationMs: 60000, continuationToken: 't1' })
+      expect(report.dryRun).toBe(true)
+      expect(report.done).toBe(true)
+      expect(legacy.queryPage).toHaveBeenCalledWith({ continuationToken: 't1', pageSize: 50 })
+      expect(mockExponentialBackoff).not.toHaveBeenCalled()
+    })
+
+    test('no options', async () => {
+      mockExponentialBackoff.mockResolvedValue(wrapInFetchResponse('')) // PUT
+      const report = await store.migrateFromV3()
+      expect(report).toEqual(expect.objectContaining({ dryRun: false, migrated: 1 }))
+      expect(legacy.queryPage).toHaveBeenCalledWith({ continuationToken: undefined, pageSize: 100 })
+    })
+
+    test.each([
+      [{ dryRun: 'yes' }, 'must be boolean'],
+      [{ concurrency: 0 }, 'must be >= 1'],
+      [{ concurrency: 51 }, 'must be <= 50'],
+      [{ pageSize: 1.5 }, 'must be integer'],
+      [{ pageSize: 1001 }, 'must be <= 1000'],
+      [{ onProgress: 'nope' }, 'onProgress must be a function'],
+      [{ maxDurationMs: 0 }, 'must be >= 1'],
+      [{ maxDurationMs: 1.5 }, 'must be integer'],
+      [{ continuationToken: '' }, 'must NOT have fewer than 1 characters'],
+      [{ continuationToken: 1 }, 'must be string']
+    ])('invalid options %p', async (options, message) => {
+      await expect(store.migrateFromV3(options)).rejects.toThrow(message)
+      expect(legacy.queryPage).not.toHaveBeenCalled()
+    })
+  })
 })
