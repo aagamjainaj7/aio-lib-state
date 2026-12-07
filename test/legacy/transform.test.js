@@ -17,16 +17,16 @@ const {
   remainingTtlSeconds,
   convertLegacyItem
 } = require('../../lib/legacy/transform')
-const { MAX_TTL_SECONDS, MAX_VALUE_SIZE } = require('../../lib/constants')
+const { MAX_KEY_SIZE, MAX_TTL_SECONDS, MAX_VALUE_SIZE } = require('../../lib/constants')
 
 const NOW_MS = 1_700_000_000_000
 const NOW_S = NOW_MS / 1000
 
 describe('isValidV5Key', () => {
-  test.each(['a', 'user.42', 'a-b_c.d', 'A'.repeat(1024)])('valid: %s', (key) => {
+  test.each(['a', 'user.42', 'a-b_c.d', 'A'.repeat(MAX_KEY_SIZE)])('valid: %s', (key) => {
     expect(isValidV5Key(key)).toBe(true)
   })
-  test.each(['', 'has space', 'a:b', 'a@b', 'a/b', 'A'.repeat(1025), undefined, 42])('invalid: %s', (key) => {
+  test.each(['', 'has space', 'a:b', 'a@b', 'a/b', 'A'.repeat(MAX_KEY_SIZE + 1), undefined, 42])('invalid: %s', (key) => {
     expect(isValidV5Key(key)).toBe(false)
   })
 })
