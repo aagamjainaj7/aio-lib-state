@@ -17,9 +17,9 @@ const { CosmosLegacyStore, QUERY_ALL_ITEMS } = require('../../lib/legacy/CosmosL
 jest.mock('@azure/cosmos')
 jest.mock('@adobe/aio-lib-core-tvm')
 
-const creds = (expiration = '2030-01-01T00:00:00.000Z') => ({
-  endpoint: 'https://cosmos.example',
-  resourceToken: 'token',
+const creds = (expiration = '2030-01-01T00:00:00.000Z', resourceToken = 'token', endpoint = 'https://cosmos.example') => ({
+  endpoint,
+  resourceToken,
   databaseId: 'db',
   containerId: 'container',
   partitionKey: 'ns-partition',
@@ -34,7 +34,7 @@ beforeEach(() => {
   mockItemRef = jest.fn(() => mockItem)
   mockQuery = { fetchNext: jest.fn() }
   mockContainer = { item: mockItemRef, items: { query: jest.fn(() => mockQuery) } }
-  CosmosClient.mockImplementation(() => ({ database: () => ({ container: () => mockContainer }) }))
+  CosmosClient.mockImplementation(() => ({ database: () => ({ container: () => mockContainer }), dispose: jest.fn() }))
   mockGetCreds = jest.fn().mockResolvedValue(creds())
   TvmClient.init.mockResolvedValue({ getAzureCosmosCredentials: mockGetCreds })
 })
@@ -53,17 +53,32 @@ describe('credentials', () => {
     expect(mockItemRef).toHaveBeenCalledWith('k', 'ns-partition')
   })
 
-  test('reuses the client while credentials are unchanged, rebuilds it when they change', async () => {
+  test('renewed credentials only update the token, the same client is reused', async () => {
     mockItem.read.mockResolvedValue({ resource: undefined })
     const store = newStore()
     await store.read('a')
     await store.read('b')
     expect(TvmClient.init).toHaveBeenCalledTimes(1)
     expect(CosmosClient).toHaveBeenCalledTimes(1)
+    const { tokenProvider } = CosmosClient.mock.calls[0][0]
 
-    mockGetCreds.mockResolvedValue(creds('2031-01-01T00:00:00.000Z'))
+    mockGetCreds.mockResolvedValue(creds('2031-01-01T00:00:00.000Z', 'renewed-token'))
     await store.read('c')
+    expect(CosmosClient).toHaveBeenCalledTimes(1)
+    await expect(tokenProvider()).resolves.toBe('renewed-token')
+    expect(CosmosClient.mock.results[0].value.dispose).not.toHaveBeenCalled()
+  })
+
+  test('a different endpoint creates a new client and disposes the old one', async () => {
+    mockItem.read.mockResolvedValue({ resource: undefined })
+    const store = newStore()
+    await store.read('a')
+    mockGetCreds.mockResolvedValue(creds(undefined, 'token', 'https://other.example'))
+    await store.read('b')
     expect(CosmosClient).toHaveBeenCalledTimes(2)
+    expect(CosmosClient.mock.calls[1][0].endpoint).toBe('https://other.example')
+    expect(CosmosClient.mock.results[0].value.dispose).toHaveBeenCalledTimes(1)
+    expect(CosmosClient.mock.results[1].value.dispose).not.toHaveBeenCalled()
   })
 
   test('TVM errors are wrapped with their http status', async () => {
